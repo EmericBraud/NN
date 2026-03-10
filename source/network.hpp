@@ -154,13 +154,13 @@ public:
         else if (improvement < 0.0001 && current_error > 0.08)
         {
             // RÉCHAUFFEMENT LÉGER : On maintient une certaine agitation
-            current_lr = std::min(max_lr, current_lr * 1.02);
+            current_lr = std::min(max_lr, current_lr * 1.04);
         }
         else
         {
             // REFROIDISSEMENT LENT : On stabilise les poids
-            // On garde un plancher à 0.003 pour permettre aux liens de bouger un minimum
-            current_lr = std::max(0.003, current_lr * 0.995);
+            // On garde un plancher à 0.001 pour permettre aux liens de bouger un minimum
+            current_lr = std::max(0.001, current_lr * 0.995);
         }
 
         // --- 2. MUTATION STRUCTURELLE ---
