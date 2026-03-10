@@ -93,16 +93,16 @@ public:
 
     void update_weights(double lr)
     {
-        // On réduit l'impact des poids pour éviter que les neurones ne "figent"
-        double clipped_grad = std::max(-1.0, std::min(1.0, gradient));
+        // On amplifie les petits signaux pour la précision finale
+        double boost = (std::abs(gradient) < 0.05) ? 2.0 : 1.0;
+        double clipped_grad = std::max(-1.0, std::min(1.0, gradient * boost));
 
         for (auto &link : back_links)
         {
             link.weight += lr * clipped_grad * link.prev_node->get_output();
-            // On baisse la limite max des poids de 20.0 à 8.0 pour garder de la sensibilité
-            link.weight = std::max(-8.0, std::min(8.0, link.weight));
+            link.weight = std::max(-10.0, std::min(10.0, link.weight));
         }
-        bias += lr * clipped_grad * 0.5;
+        bias += lr * clipped_grad * 0.2;
     }
 
     int prune(double threshold, std::default_random_engine &gen)

@@ -128,7 +128,7 @@ public:
         double improvement = last_error - current_error;
         last_error = current_error;
 
-        // Détection de la stagnation
+        // Mise à jour du compteur de stagnation
         if (improvement < 0.00001)
             stagnation_counter++;
         else
@@ -136,39 +136,42 @@ public:
 
         double max_lr = 0.02;
 
-        // --- STRATÉGIE DE RÉVEIL (Heat Shock) ---
-        if (stagnation_counter > 500 && current_error > threshold_error)
+        // --- 1. STRATÉGIE DE TEMPÉRATURE (Learning Rate) ---
+        if (stagnation_counter > 400 && current_error > 0.02)
         {
-            // On booste le LR et on injecte de la structure
-            current_lr = std::min(max_lr, current_lr * 4.0);
+            // RÉVEIL AGRESSIF : On relance la plasticité du réseau
+            current_lr = std::min(max_lr, current_lr * 3.0);
+            std::cout << "[BOOST] Relance thermique (Err: " << current_error << ")" << std::endl;
 
-            std::cout << "[REVEIL] Stagnation détectée à " << current_error << ". Injection de structure..." << std::endl;
-
-            for (int i = 0; i < 3; ++i)
-                mutate_add_node_targeted(); // 3 nouveaux neurones
+            // Injection structurelle immédiate pour briser le minimum local
             for (int i = 0; i < 5; ++i)
-                mutate_add_link(); // 5 nouveaux raccourcis
+                mutate_add_link();
             for (int k = 0; k < 5; ++k)
-                mutate_kick_bias(); // Secouage des biais
+                mutate_kick_bias();
 
             stagnation_counter = 0;
         }
-        else if (improvement < 0.0001 && current_error > 0.10)
+        else if (improvement < 0.0001 && current_error > 0.08)
         {
-            current_lr = std::min(max_lr, current_lr * 1.05); // Réchauffement léger
+            // RÉCHAUFFEMENT LÉGER : On maintient une certaine agitation
+            current_lr = std::min(max_lr, current_lr * 1.02);
         }
         else
         {
-            current_lr = std::max(0.003, current_lr * 0.992);
+            // REFROIDISSEMENT LENT : On stabilise les poids
+            // On garde un plancher à 0.003 pour permettre aux liens de bouger un minimum
+            current_lr = std::max(0.003, current_lr * 0.995);
         }
 
-        // --- MUTATION ---
+        // --- 2. MUTATION STRUCTURELLE ---
+        // On ne mute que périodiquement et si l'erreur est au-dessus du seuil
         if (current_epoch % 200 == 0 && current_error > threshold_error)
         {
             double mutation_chance = (current_lr / max_lr);
             double r = std::uniform_real_distribution<double>(0, 1)(gen);
 
-            if (r < mutation_chance * 0.4) // Chance augmentée pour les noeuds
+            // On équilibre l'ajout de noeuds (complexité) et de liens (coordination)
+            if (r < mutation_chance * 0.4)
             {
                 mutate_add_node_targeted();
             }
@@ -178,20 +181,29 @@ public:
             }
         }
 
-        // --- PRUNING THERMIQUE ---
+        // --- 3. PRUNING THERMIQUE (Nettoyage) ---
         if (current_epoch % 1000 == 0)
         {
-            // Seuil plus strict si le réseau est "froid"
+            // Le seuil de pruning est plus agressif quand le réseau est "froid"
             double p_thresh = (current_lr < 0.005) ? 0.15 : 0.05;
-            int total = 0;
+            int total_removed = 0;
+
             for (auto &n : all_nodes)
             {
-                // IMPORTANT : Utilise l'âge pour protéger les nouveaux neurones (Délai de grâce)
+                // DÉLAI DE GRÂCE : On ne supprime pas les neurones/liens trop jeunes
+                // Ils doivent avoir au moins 5000 époques pour prouver leur utilité
                 if (n.get_depth() > 0.0 && n.get_age() > 5000)
-                    total += n.prune(p_thresh, gen);
+                {
+                    total_removed += n.prune(p_thresh, gen);
+                }
             }
-            if (total > 0)
-                std::cout << "[Pruning] " << total << " liens supprimés." << std::endl;
+
+            if (total_removed > 0)
+            {
+                std::cout << "[Pruning] " << total_removed << " liens supprimés (Seuil: " << p_thresh << ")" << std::endl;
+            }
+
+            // Nettoyage des noeuds orphelins sans entrées ou sorties
             cleanup_nodes();
         }
     }
@@ -245,8 +257,25 @@ public:
 
         for (int trial = 0; trial < 15; ++trial)
         {
-            Node *n1 = all_ptr[std::uniform_int_distribution<int>(0, all_ptr.size() - 1)(gen)];
-            Node *n2 = all_ptr[std::uniform_int_distribution<int>(0, all_ptr.size() - 1)(gen)];
+            Node *n1, *n2;
+            // 30% de chance de créer une Skip-Connection depuis une entrée complexe
+            if (std::uniform_real_distribution<double>(0, 1)(gen) < 0.3 && inputs.size() > 2)
+            {
+                n1 = inputs[std::uniform_int_distribution<int>(2, inputs.size() - 1)(gen)];
+                // On cible un noeud dans la deuxième moitié du réseau
+                std::vector<Node *> deep_nodes;
+                for (auto *node : all_ptr)
+                    if (node->get_depth() > 0.5)
+                        deep_nodes.push_back(node);
+                if (deep_nodes.empty())
+                    continue;
+                n2 = deep_nodes[std::uniform_int_distribution<int>(0, deep_nodes.size() - 1)(gen)];
+            }
+            else
+            {
+                n1 = all_ptr[std::uniform_int_distribution<int>(0, all_ptr.size() - 1)(gen)];
+                n2 = all_ptr[std::uniform_int_distribution<int>(0, all_ptr.size() - 1)(gen)];
+            }
 
             if (n1->get_depth() < n2->get_depth())
             {
@@ -260,7 +289,8 @@ public:
 
                 if (!exists)
                 {
-                    double scale = std::max(0.05, current_lr * 10.0);
+                    // Init thermique mais avec un minimum de force pour exister
+                    double scale = std::max(0.1, current_lr * 10.0);
                     n2->add_back_link(n1, std::uniform_real_distribution<double>(-scale, scale)(gen));
                     n1->register_forward_link(&n2->get_back_links().back());
                     return;
