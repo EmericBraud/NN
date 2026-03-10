@@ -1,0 +1,8 @@
+[
+{
+  "directory": "/home/emeric/Desktop/code/NN/build",
+  "command": "/usr/bin/g++  -I/home/emeric/Desktop/code/NN/source -g -std=c++23 -Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor -Wunused -fstack-protector-strong -o CMakeFiles/MonProjetCpp23.dir/source/main.cpp.o -c /home/emeric/Desktop/code/NN/source/main.cpp",
+  "file": "/home/emeric/Desktop/code/NN/source/main.cpp",
+  "output": "CMakeFiles/MonProjetCpp23.dir/source/main.cpp.o"
+}
+]
