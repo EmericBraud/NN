@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <fstream>
 #include <map>
+#include <sstream>
+#include <iomanip>
+
 #include "node.hpp"
 
 class Network
@@ -352,5 +355,79 @@ public:
         }
         file.close();
         std::cout << "Le cerveau a été réveillé avec succès !" << std::endl;
+    }
+
+    void export_graphviz(const std::string &filename)
+    {
+        std::ofstream file(filename);
+        if (!file.is_open())
+            return;
+
+        // Début du fichier DOT (graphe orienté, de gauche à droite)
+        file << "digraph G {\n";
+        file << "  rankdir=LR;\n"; // Left to Right
+        file << "  node [style=filled, shape=circle];\n\n";
+
+        // Map pour les IDs (comme pour save())
+        std::map<Node *, int> node_to_id;
+        int id = 0;
+        for (auto &n : all_nodes)
+            node_to_id[&n] = id++;
+
+        // 1. Définir les Noeuds avec des styles différents
+        for (auto &n : all_nodes)
+        {
+            Node *n_ptr = &n;
+            file << "  " << node_to_id[n_ptr] << " [label=\"ID:" << node_to_id[n_ptr]
+                 << "\\nd=" << std::fixed << std::setprecision(2) << n.get_depth()
+                 << "\\nb=" << std::setprecision(1) << n.get_bias() << "\"";
+
+            // Couleur selon le type de noeud
+            bool is_in = false;
+            for (auto *i : inputs)
+                if (i == n_ptr)
+                    is_in = true;
+            bool is_out = false;
+            for (auto *o : outputs)
+                if (o == n_ptr)
+                    is_out = true;
+
+            if (is_in)
+                file << ", fillcolor=\"#ccffcc\", shape=box"; // Vert pour Entrées
+            else if (is_out)
+                file << ", fillcolor=\"#ffcccc\", shape=doublecircle"; // Rouge pour Sorties
+            else
+                file << ", fillcolor=\"#eeeeee\""; // Gris pour Cachés
+
+            file << "];\n";
+        }
+        file << "\n";
+
+        // 2. Définir les Liens (épaisseur selon le poids, couleur selon le signe)
+        for (auto &n : all_nodes)
+        {
+            for (auto &link : n.get_back_links())
+            {
+                int src_id = node_to_id[link.prev_node];
+                int dst_id = node_to_id[&n];
+                double w = link.weight;
+
+                // Épaisseur (penwidth) proportionnelle à la valeur absolue du poids (min 0.5)
+                double thickness = std::max(0.5, std::abs(w) / 2.0);
+
+                // Couleur : Bleu pour positif (excitation), Rouge pour négatif (inhibition)
+                std::string color = (w > 0) ? "#0000cc" : "#cc0000";
+
+                file << "  " << src_id << " -> " << dst_id
+                     << " [label=\"" << std::fixed << std::setprecision(2) << w << "\""
+                     << ", penwidth=" << thickness
+                     << ", color=\"" << color << "\""
+                     << ", fontcolor=\"" << color << "\"];\n";
+            }
+        }
+
+        file << "}\n";
+        file.close();
+        std::cout << "Fichier Graphviz généré : " << filename << std::endl;
     }
 };

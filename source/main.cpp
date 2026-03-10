@@ -39,5 +39,7 @@ int main()
     std::cout << "Test du réseau chargé : " << std::endl;
     std::vector<double> test = {1.0, 0.0};
     std::cout << "1,0 -> " << nn2.predict(test)[0] << std::endl;
+
+    nn.export_graphviz("reseau_xor.dot");
     return 0;
 }

@@ -223,5 +223,7 @@ CMakeFiles/MonProjetCpp23.dir/source/main.cpp.o: \
  /usr/include/c++/14/bits/node_handle.h \
  /usr/include/c++/14/bits/stl_map.h \
  /usr/include/c++/14/bits/stl_multimap.h \
- /usr/include/c++/14/bits/erase_if.h \
+ /usr/include/c++/14/bits/erase_if.h /usr/include/c++/14/sstream \
+ /usr/include/c++/14/bits/sstream.tcc /usr/include/c++/14/iomanip \
+ /usr/include/c++/14/bits/quoted_string.h \
  /home/emeric/Desktop/code/NN/source/node.hpp
