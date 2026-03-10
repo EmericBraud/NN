@@ -1,8 +1,14 @@
 [
 {
   "directory": "/home/emeric/Desktop/code/NN/build",
-  "command": "/usr/bin/g++  -I/home/emeric/Desktop/code/NN/source -g -std=c++23 -Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor -Wunused -fstack-protector-strong -o CMakeFiles/MonProjetCpp23.dir/source/main.cpp.o -c /home/emeric/Desktop/code/NN/source/main.cpp",
+  "command": "/usr/bin/g++ -Dmy_nn_engine_EXPORTS -I/home/emeric/Desktop/code/NN/source -isystem /usr/include/python3.12 -isystem /home/emeric/Desktop/code/NN/build/_deps/pybind11-src/include -g -std=c++23 -fPIC -fvisibility=hidden -o CMakeFiles/my_nn_engine.dir/source/bindings.cpp.o -c /home/emeric/Desktop/code/NN/source/bindings.cpp",
+  "file": "/home/emeric/Desktop/code/NN/source/bindings.cpp",
+  "output": "CMakeFiles/my_nn_engine.dir/source/bindings.cpp.o"
+},
+{
+  "directory": "/home/emeric/Desktop/code/NN/build",
+  "command": "/usr/bin/g++  -I/home/emeric/Desktop/code/NN/source -g -std=c++23 -o CMakeFiles/nn_tester.dir/source/main.cpp.o -c /home/emeric/Desktop/code/NN/source/main.cpp",
   "file": "/home/emeric/Desktop/code/NN/source/main.cpp",
-  "output": "CMakeFiles/MonProjetCpp23.dir/source/main.cpp.o"
+  "output": "CMakeFiles/nn_tester.dir/source/main.cpp.o"
 }
 ]

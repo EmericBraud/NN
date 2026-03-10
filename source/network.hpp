@@ -19,18 +19,22 @@ class Network
     std::default_random_engine gen;
     int current_epoch = 0;
 
+    double current_lr = 0.02;
+    double last_error = 1.0;
+    int stagnation_counter = 0;
+
 public:
     Network(int n_in, int n_out)
     {
         std::uniform_real_distribution<double> dist(-1.0, 1.0);
         for (int i = 0; i < n_in; ++i)
         {
-            all_nodes.emplace_back(0.0);
+            all_nodes.emplace_back(0.0, Activation::SIGMOID);
             inputs.push_back(&all_nodes.back());
         }
         for (int i = 0; i < n_out; ++i)
         {
-            all_nodes.emplace_back(1.0);
+            all_nodes.emplace_back(1.0, Activation::SIGMOID);
             outputs.push_back(&all_nodes.back());
         }
         for (auto *out_n : outputs)
@@ -44,29 +48,161 @@ public:
     }
 
     size_t get_node_count() const { return all_nodes.size(); }
+    double get_lr() const { return current_lr; }
 
+    void mutate_add_node_targeted()
+    {
+        // 1. Identification du noeud cible (celui qui a le plus gros gradient/erreur)
+        Node *target_node = find_most_erroneous_path();
+        if (!target_node || target_node->get_back_links().empty())
+        {
+            mutate_add_node();
+            return;
+        }
+
+        // 2. Sélection du lien à "assister"
+        int link_idx = std::uniform_int_distribution<int>(0, target_node->get_back_links().size() - 1)(gen);
+        auto it_link = target_node->get_back_links().begin();
+        std::advance(it_link, link_idx);
+        Node *prev_node = it_link->prev_node;
+        double old_weight = it_link->weight;
+
+        // 3. Calcul de la profondeur (Tassement pour rester dans la zone active)
+        double new_depth = (prev_node->get_depth() + target_node->get_depth()) / 2.0;
+        if (new_depth > 0.85)
+        {
+            new_depth = 0.60 + std::uniform_real_distribution<double>(0, 0.20)(gen);
+        }
+
+        // 4. Création du nouveau noeud ReLU
+        all_nodes.emplace_back(new_depth, Activation::RELU);
+        Node *new_node = &all_nodes.back();
+        new_node->set_bias(0.0);
+
+        // 5. ANCRAGE GÉOMÉTRIQUE (GPS Non-linéaire)
+        // On connecte systématiquement à une des entrées complexes (sin, x², etc.)
+        // Poids non-dépendant du LR pour garantir un impact structurel.
+        if (inputs.size() > 2)
+        {
+            int idx_geo = std::uniform_int_distribution<int>(2, inputs.size() - 1)(gen);
+            double w_geo = std::uniform_real_distribution<double>(-0.5, 0.5)(gen);
+            new_node->add_back_link(inputs[idx_geo], w_geo);
+            inputs[idx_geo]->register_forward_link(&new_node->get_back_links().back());
+        }
+
+        // 6. CONNEXIONS VOISINES : Initialisation à ZERO
+        std::vector<Node *> potential;
+        for (auto &n : all_nodes)
+        {
+            if (&n != new_node && n.get_depth() < new_node->get_depth() && &n != prev_node)
+                potential.push_back(&n);
+        }
+
+        if (!potential.empty())
+        {
+            std::shuffle(potential.begin(), potential.end(), gen);
+            for (int i = 0; i < std::min((int)potential.size(), 2); ++i)
+            {
+                new_node->add_back_link(potential[i], 0.0);
+                potential[i]->register_forward_link(&new_node->get_back_links().back());
+            }
+        }
+
+        // 7. ARCHITECTURE RÉSIDUELLE (Bypass 50/50)
+        it_link->weight *= 0.5;
+        new_node->add_back_link(prev_node, 1.0);
+        prev_node->register_forward_link(&new_node->get_back_links().back());
+
+        target_node->add_back_link(new_node, old_weight * 0.5);
+        new_node->register_forward_link(&target_node->get_back_links().back());
+
+        std::cout << "[Thermal Fusion] D:" << std::fixed << std::setprecision(3) << new_depth
+                  << " | GPS & Bypass activés" << std::endl;
+    }
     void evolve(double current_error, double threshold_error)
     {
         current_epoch++;
         for (auto &n : all_nodes)
             n.grow_older();
 
-        // 1. Phase de croissance (Mutation)
-        if (current_epoch > 2000 && current_epoch % 3000 == 0 && current_error > threshold_error)
+        double improvement = last_error - current_error;
+        last_error = current_error;
+
+        // Détection de la stagnation
+        if (improvement < 0.00001)
+            stagnation_counter++;
+        else
+            stagnation_counter = 0;
+
+        double max_lr = 0.02;
+
+        // --- STRATÉGIE DE RÉVEIL (Heat Shock) ---
+        if (stagnation_counter > 500 && current_error > threshold_error)
         {
-            std::uniform_real_distribution<double> chance(0.0, 1.0);
-            if (chance(gen) < 0.4)
-                mutate_add_node();
-            else
-                mutate_add_link();
+            // On booste le LR et on injecte de la structure
+            current_lr = std::min(max_lr, current_lr * 4.0);
+
+            std::cout << "[REVEIL] Stagnation détectée à " << current_error << ". Injection de structure..." << std::endl;
+
+            for (int i = 0; i < 3; ++i)
+                mutate_add_node_targeted(); // 3 nouveaux neurones
+            for (int i = 0; i < 5; ++i)
+                mutate_add_link(); // 5 nouveaux raccourcis
+            for (int k = 0; k < 5; ++k)
+                mutate_kick_bias(); // Secouage des biais
+
+            stagnation_counter = 0;
+        }
+        else if (improvement < 0.0001 && current_error > 0.10)
+        {
+            current_lr = std::min(max_lr, current_lr * 1.05); // Réchauffement léger
+        }
+        else
+        {
+            current_lr = std::max(0.003, current_lr * 0.992);
         }
 
-        // 2. Phase de réduction (Pruning + Apoptose)
-        if (current_epoch > 10000 && current_epoch % 4000 == 0)
+        // --- MUTATION ---
+        if (current_epoch % 200 == 0 && current_error > threshold_error)
         {
-            prune_connections(0.02);
-            cleanup_nodes(); // Nettoyage des nœuds devenus orphelins
+            double mutation_chance = (current_lr / max_lr);
+            double r = std::uniform_real_distribution<double>(0, 1)(gen);
+
+            if (r < mutation_chance * 0.4) // Chance augmentée pour les noeuds
+            {
+                mutate_add_node_targeted();
+            }
+            else if (r < mutation_chance)
+            {
+                mutate_add_link();
+            }
         }
+
+        // --- PRUNING THERMIQUE ---
+        if (current_epoch % 1000 == 0)
+        {
+            // Seuil plus strict si le réseau est "froid"
+            double p_thresh = (current_lr < 0.005) ? 0.15 : 0.05;
+            int total = 0;
+            for (auto &n : all_nodes)
+            {
+                // IMPORTANT : Utilise l'âge pour protéger les nouveaux neurones (Délai de grâce)
+                if (n.get_depth() > 0.0 && n.get_age() > 5000)
+                    total += n.prune(p_thresh, gen);
+            }
+            if (total > 0)
+                std::cout << "[Pruning] " << total << " liens supprimés." << std::endl;
+            cleanup_nodes();
+        }
+    }
+
+    void mutate_kick_bias()
+    {
+        if (all_nodes.empty())
+            return;
+        auto it = all_nodes.begin();
+        std::advance(it, std::uniform_int_distribution<int>(0, all_nodes.size() - 1)(gen));
+        it->set_bias(it->get_bias() + std::uniform_real_distribution<double>(-0.5, 0.5)(gen));
     }
 
     void mutate_add_node()
@@ -79,75 +215,57 @@ public:
             return;
 
         Node *target_node = candidates[std::uniform_int_distribution<int>(0, candidates.size() - 1)(gen)];
-
-        // 1. COPIER les données du lien (pas de référence direct au vecteur ici !)
         int link_idx = std::uniform_int_distribution<int>(0, target_node->get_back_links().size() - 1)(gen);
-        Link old_link_data = target_node->get_back_links()[link_idx];
-        Node *prev_n = old_link_data.prev_node;
-        double old_weight = old_link_data.weight;
+        auto it_link = target_node->get_back_links().begin();
+        std::advance(it_link, link_idx);
 
-        // 2. Supprimer proprement l'ancien lien AVANT d'ajouter les nouveaux
-        // On retire le lien des forward_links du parent
-        prev_n->unregister_forward_link(&(target_node->get_back_links()[link_idx]));
-        // On retire le lien des back_links de la cible
-        target_node->get_back_links().erase(target_node->get_back_links().begin() + link_idx);
+        Node *prev_n = it_link->prev_node;
+        double old_weight = it_link->weight;
+        prev_n->unregister_forward_link(&(*it_link));
+        target_node->get_back_links().erase(it_link);
 
-        // 3. Création du nouveau noeud
         double new_depth = (prev_n->get_depth() + target_node->get_depth()) / 2.0;
-        all_nodes.emplace_back(new_depth);
+        all_nodes.emplace_back(new_depth, Activation::RELU);
         Node *new_node = &all_nodes.back();
+        new_node->set_bias(0.01);
 
-        // 4. Initialisation du biais aléatoire
-        std::uniform_real_distribution<double> dist(-1.0, 1.0);
-
-        std::uniform_real_distribution<double> bias_dist(-1.0, 1.0); // Biais aléatoire
-        new_node->set_bias(bias_dist(gen));
-
-        // 5. Connexion : Prev -> New_Node
-        std::uniform_real_distribution<double> weight_dist(0.5, 1.5);
-        new_node->add_back_link(prev_n, weight_dist(gen));
+        new_node->add_back_link(prev_n, 1.0);
         prev_n->register_forward_link(&new_node->get_back_links().back());
-
-        // 6. Connexions additionnelles (Combinaisons linéaires)
-        for (auto &potential_source : all_nodes)
-        {
-            if (potential_source.get_depth() < new_node->get_depth() && &potential_source != prev_n)
-            {
-                if (std::uniform_real_distribution<double>(0, 1)(gen) < 0.3)
-                {
-                    new_node->add_back_link(&potential_source, dist(gen));
-                    potential_source.register_forward_link(&new_node->get_back_links().back());
-                }
-            }
-        }
-
-        // 7. Connexion : New_Node -> Target
         target_node->add_back_link(new_node, old_weight);
         new_node->register_forward_link(&target_node->get_back_links().back());
-
-        std::cout << "[Mutation] Noeud insere entre " << prev_n->get_depth() << " et " << target_node->get_depth() << std::endl;
     }
 
     void mutate_add_link()
     {
+        if (all_nodes.size() < 2)
+            return;
         std::vector<Node *> all_ptr;
         for (auto &n : all_nodes)
             all_ptr.push_back(&n);
 
-        std::uniform_int_distribution<int> dist(0, all_ptr.size() - 1);
-        Node *n1 = all_ptr[dist(gen)];
-        Node *n2 = all_ptr[dist(gen)];
-
-        if (n1->get_depth() < n2->get_depth())
+        for (int trial = 0; trial < 15; ++trial)
         {
-            for (auto &link : n2->get_back_links())
-                if (link.prev_node == n1)
-                    return;
+            Node *n1 = all_ptr[std::uniform_int_distribution<int>(0, all_ptr.size() - 1)(gen)];
+            Node *n2 = all_ptr[std::uniform_int_distribution<int>(0, all_ptr.size() - 1)(gen)];
 
-            std::uniform_real_distribution<double> weight_dist(-1.0, 1.0);
-            n2->add_back_link(n1, weight_dist(gen));
-            n1->register_forward_link(&n2->get_back_links().back());
-            std::cout << "[Mutation] Skip-Link cree (" << n1->get_depth() << " -> " << n2->get_depth() << ")" << std::endl;
+            if (n1->get_depth() < n2->get_depth())
+            {
+                bool exists = false;
+                for (auto &link : n2->get_back_links())
+                    if (link.prev_node == n1)
+                    {
+                        exists = true;
+                        break;
+                    }
+
+                if (!exists)
+                {
+                    double scale = std::max(0.05, current_lr * 10.0);
+                    n2->add_back_link(n1, std::uniform_real_distribution<double>(-scale, scale)(gen));
+                    n1->register_forward_link(&n2->get_back_links().back());
+                    return;
+                }
+            }
         }
     }
 
@@ -160,7 +278,6 @@ public:
             sorted.push_back(&n);
         std::sort(sorted.begin(), sorted.end(), [](Node *a, Node *b)
                   { return a->get_depth() < b->get_depth(); });
-
         for (auto *n : sorted)
             if (n->get_depth() > 0.0)
                 n->process_output();
@@ -175,9 +292,8 @@ public:
         for (size_t i = 0; i < outputs.size(); ++i)
         {
             double err = targets[i] - outputs[i]->get_output();
-            outputs[i]->set_gradient(err * Node::d_sigmoid(outputs[i]->get_output()));
+            outputs[i]->set_gradient(err * outputs[i]->get_activation_derivative());
         }
-
         std::vector<Node *> sorted;
         for (auto &n : all_nodes)
             sorted.push_back(&n);
@@ -191,7 +307,7 @@ public:
             double err_sum = 0.0;
             for (const auto *link : n->get_forward_links())
                 err_sum += link->weight * link->next_node->get_gradient();
-            n->set_gradient(err_sum * Node::d_sigmoid(n->get_output()));
+            n->set_gradient(err_sum * n->get_activation_derivative());
         }
         for (auto &n : all_nodes)
             if (n.get_depth() > 0.0)
@@ -214,46 +330,52 @@ public:
         while (it != all_nodes.end())
         {
             Node *n = &(*it);
-
-            // On ne touche jamais aux entrées ni aux sorties
             bool is_io = false;
-            bool is_out = false;
             for (auto *i : inputs)
                 if (i == n)
                     is_io = true;
             for (auto *o : outputs)
                 if (o == n)
-                    is_out = true;
+                    is_io = true;
 
-            if (!is_io && !is_out)
+            if (!is_io && (n->get_back_links().empty() || n->get_forward_links().empty()))
             {
-                // Si le noeud est "mort" (plus d'entrée ou plus de sortie)
-                if (n->get_back_links().empty() || n->get_forward_links().empty())
+                for (auto &link : n->get_back_links())
+                    link.prev_node->unregister_forward_link(&link);
+                for (auto *f_link : n->get_forward_links())
                 {
-
-                    // CRUCIAL : Avant de supprimer le noeud, il faut que ses
-                    // liens restants soient proprement déconnectés chez les voisins
-                    for (auto &link : n->get_back_links())
-                    {
-                        link.prev_node->unregister_forward_link(&link);
-                    }
-                    for (auto *f_link : n->get_forward_links())
-                    {
-                        // Ici c'est plus complexe, car le voisin doit supprimer
-                        // ce lien de ses back_links.
-                        auto &bl = f_link->next_node->get_back_links();
-                        bl.erase(std::remove_if(bl.begin(), bl.end(), [n](const Link &l)
-                                                { return l.prev_node == n; }),
-                                 bl.end());
-                    }
-
-                    it = all_nodes.erase(it);
-                    std::cout << "[Apoptose] Noeud inutile supprime." << std::endl;
-                    continue;
+                    auto &bl = f_link->next_node->get_back_links();
+                    bl.erase(std::remove_if(bl.begin(), bl.end(), [n](const Link &l)
+                                            { return l.prev_node == n; }),
+                             bl.end());
                 }
+                it = all_nodes.erase(it);
+                continue;
             }
             ++it;
         }
+    }
+
+    Node *find_most_erroneous_path()
+    {
+        if (outputs.empty())
+            return nullptr;
+        Node *worst_out = outputs[0];
+        double max_grad = std::abs(outputs[0]->get_gradient());
+        for (auto *out : outputs)
+        {
+            if (std::abs(out->get_gradient()) > max_grad)
+            {
+                max_grad = std::abs(out->get_gradient());
+                worst_out = out;
+            }
+        }
+        if (worst_out->get_back_links().empty())
+            return worst_out;
+        int idx = std::uniform_int_distribution<int>(0, worst_out->get_back_links().size() - 1)(gen);
+        auto it = worst_out->get_back_links().begin();
+        std::advance(it, idx);
+        return worst_out;
     }
 
     void save(const std::string &filename)
@@ -261,17 +383,11 @@ public:
         std::ofstream file(filename);
         if (!file.is_open())
             return;
-
-        // On crée une map pour associer chaque adresse de Node à un ID (0, 1, 2...)
         std::map<Node *, int> node_to_id;
         int id = 0;
         for (auto &n : all_nodes)
             node_to_id[&n] = id++;
-
-        // 1. Sauvegarder le nombre de noeuds
         file << all_nodes.size() << "\n";
-
-        // 2. Sauvegarder chaque noeud (ID, Depth, Bias, IsInput, IsOutput)
         for (auto &n : all_nodes)
         {
             bool is_in = false, is_out = false;
@@ -281,27 +397,16 @@ public:
             for (auto *o : outputs)
                 if (o == &n)
                     is_out = true;
-
-            file << node_to_id[&n] << " " << n.get_depth() << " " << n.get_bias()
-                 << " " << is_in << " " << is_out << "\n";
+            file << node_to_id[&n] << " " << n.get_depth() << " " << n.get_bias() << " " << (int)n.get_activation_type() << " " << is_in << " " << is_out << "\n";
         }
-
-        // 3. Sauvegarder les liens
         int total_links = 0;
         for (auto &n : all_nodes)
             total_links += n.get_back_links().size();
         file << total_links << "\n";
-
         for (auto &n : all_nodes)
-        {
             for (auto &link : n.get_back_links())
-            {
                 file << node_to_id[link.prev_node] << " " << node_to_id[&n] << " " << link.weight << "\n";
-            }
-        }
-
         file.close();
-        std::cout << "Le cerveau a été cryogénisé dans " << filename << std::endl;
     }
 
     void load(const std::string &filename)
@@ -309,36 +414,27 @@ public:
         std::ifstream file(filename);
         if (!file.is_open())
             return;
-
         all_nodes.clear();
         inputs.clear();
         outputs.clear();
-
         size_t num_nodes;
         file >> num_nodes;
-
         std::vector<Node *> id_to_node(num_nodes);
-
-        // Reconstruction des noeuds
         for (size_t i = 0; i < num_nodes; ++i)
         {
-            int id;
+            int id, act_int;
             double d, b;
             bool is_in, is_out;
-            file >> id >> d >> b >> is_in >> is_out;
-
-            all_nodes.emplace_back(d);
+            file >> id >> d >> b >> act_int >> is_in >> is_out;
+            all_nodes.emplace_back(d, (Activation)act_int);
             Node *new_n = &all_nodes.back();
             new_n->set_bias(b);
             id_to_node[id] = new_n;
-
             if (is_in)
                 inputs.push_back(new_n);
             if (is_out)
                 outputs.push_back(new_n);
         }
-
-        // Reconstruction des liens
         int num_links;
         file >> num_links;
         for (int i = 0; i < num_links; ++i)
@@ -346,15 +442,11 @@ public:
             int src_id, dst_id;
             double w;
             file >> src_id >> dst_id >> w;
-
             Node *src = id_to_node[src_id];
             Node *dst = id_to_node[dst_id];
-
             dst->add_back_link(src, w);
             src->register_forward_link(&(dst->get_back_links().back()));
         }
-        file.close();
-        std::cout << "Le cerveau a été réveillé avec succès !" << std::endl;
     }
 
     void export_graphviz(const std::string &filename)
@@ -362,72 +454,42 @@ public:
         std::ofstream file(filename);
         if (!file.is_open())
             return;
-
-        // Début du fichier DOT (graphe orienté, de gauche à droite)
-        file << "digraph G {\n";
-        file << "  rankdir=LR;\n"; // Left to Right
-        file << "  node [style=filled, shape=circle];\n\n";
-
-        // Map pour les IDs (comme pour save())
+        file << "digraph G {\n  rankdir=LR; splines=true; node [style=filled, fontname=\"Arial\"];\n";
         std::map<Node *, int> node_to_id;
         int id = 0;
         for (auto &n : all_nodes)
             node_to_id[&n] = id++;
-
-        // 1. Définir les Noeuds avec des styles différents
         for (auto &n : all_nodes)
         {
-            Node *n_ptr = &n;
-            file << "  " << node_to_id[n_ptr] << " [label=\"ID:" << node_to_id[n_ptr]
-                 << "\\nd=" << std::fixed << std::setprecision(2) << n.get_depth()
-                 << "\\nb=" << std::setprecision(1) << n.get_bias() << "\"";
-
-            // Couleur selon le type de noeud
-            bool is_in = false;
+            int nid = node_to_id[&n];
+            std::string act = (n.get_activation_type() == Activation::RELU) ? "ReLU" : "Sig";
+            file << "  " << nid << " [label=\"ID:" << nid << "\\n"
+                 << act << "\\nd=" << std::fixed << std::setprecision(2) << n.get_depth() << "\"";
+            bool is_in = false, is_out = false;
             for (auto *i : inputs)
-                if (i == n_ptr)
+                if (i == &n)
                     is_in = true;
-            bool is_out = false;
             for (auto *o : outputs)
-                if (o == n_ptr)
+                if (o == &n)
                     is_out = true;
-
             if (is_in)
-                file << ", fillcolor=\"#ccffcc\", shape=box"; // Vert pour Entrées
+                file << ", fillcolor=\"#ccffcc\", shape=box";
             else if (is_out)
-                file << ", fillcolor=\"#ffcccc\", shape=doublecircle"; // Rouge pour Sorties
+                file << ", fillcolor=\"#ffcccc\", shape=doublecircle";
             else
-                file << ", fillcolor=\"#eeeeee\""; // Gris pour Cachés
-
+                file << ", fillcolor=\"#eeeeee\", shape=circle";
             file << "];\n";
         }
-        file << "\n";
-
-        // 2. Définir les Liens (épaisseur selon le poids, couleur selon le signe)
         for (auto &n : all_nodes)
         {
             for (auto &link : n.get_back_links())
             {
-                int src_id = node_to_id[link.prev_node];
-                int dst_id = node_to_id[&n];
                 double w = link.weight;
-
-                // Épaisseur (penwidth) proportionnelle à la valeur absolue du poids (min 0.5)
-                double thickness = std::max(0.5, std::abs(w) / 2.0);
-
-                // Couleur : Bleu pour positif (excitation), Rouge pour négatif (inhibition)
-                std::string color = (w > 0) ? "#0000cc" : "#cc0000";
-
-                file << "  " << src_id << " -> " << dst_id
-                     << " [label=\"" << std::fixed << std::setprecision(2) << w << "\""
-                     << ", penwidth=" << thickness
-                     << ", color=\"" << color << "\""
-                     << ", fontcolor=\"" << color << "\"];\n";
+                if (std::abs(w) < 0.01)
+                    continue;
+                file << "  " << node_to_id[link.prev_node] << " -> " << node_to_id[&n] << " [label=\"" << std::fixed << std::setprecision(2) << w << "\", penwidth=" << std::max(0.5, std::abs(w) / 2.0) << ", color=\"" << (w > 0 ? "#0000cc" : "#cc0000") << "\"];\n";
             }
         }
-
         file << "}\n";
-        file.close();
-        std::cout << "Fichier Graphviz généré : " << filename << std::endl;
     }
 };

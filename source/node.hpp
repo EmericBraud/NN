@@ -1,8 +1,15 @@
 #pragma once
 #include <vector>
+#include <list> // Ajouté pour la stabilité des pointeurs
 #include <cmath>
 #include <algorithm>
 #include <random>
+
+enum class Activation
+{
+    SIGMOID,
+    RELU
+};
 
 class Node;
 
@@ -20,14 +27,20 @@ class Node
     double gradient = 0.0;
     double depth = 0.0;
     int age = 0;
+    Activation act_type = Activation::SIGMOID;
+
     std::vector<Link *> forward_links;
-    std::vector<Link> back_links;
+    // CHANGEMENT CRUCIAL : std::list garantit que l'adresse de Link ne change JAMAIS
+    std::list<Link> back_links;
 
 public:
-    Node(double d = 0.0) : depth(d) {}
+    Node(double d = 0.0, Activation act = Activation::SIGMOID)
+        : depth(d), act_type(act) {}
 
     static double sigmoid(double x) { return 1.0 / (1.0 + std::exp(-x)); }
     static double d_sigmoid(double out) { return out * (1.0 - out); }
+    static double relu(double x) { return x > 0 ? x : 0; }
+    static double d_relu(double out) { return out > 0 ? 1.0 : 0.0; }
 
     void set_output(double val) { output = val; }
     double get_output() const { return output; }
@@ -36,9 +49,15 @@ public:
     double get_depth() const { return depth; }
     void grow_older() { age++; }
     int get_age() const { return age; }
-
     double get_bias() const { return bias; }
     void set_bias(double b) { bias = b; }
+    Activation get_activation_type() const { return act_type; }
+    void set_activation_type(Activation a) { act_type = a; }
+
+    double get_activation_derivative() const
+    {
+        return (act_type == Activation::RELU) ? d_relu(output) : d_sigmoid(output);
+    }
 
     double process_output()
     {
@@ -49,7 +68,7 @@ public:
         {
             sum += link.weight * link.prev_node->get_output();
         }
-        output = sigmoid(sum);
+        output = (act_type == Activation::RELU) ? relu(sum) : sigmoid(sum);
         return output;
     }
 
@@ -65,42 +84,52 @@ public:
 
     void unregister_forward_link(Link *link_to_remove)
     {
-        forward_links.erase(
-            std::remove(forward_links.begin(), forward_links.end(), link_to_remove),
-            forward_links.end());
+        auto it = std::find(forward_links.begin(), forward_links.end(), link_to_remove);
+        if (it != forward_links.end())
+        {
+            forward_links.erase(it);
+        }
     }
 
     void update_weights(double lr)
     {
+        // On réduit l'impact des poids pour éviter que les neurones ne "figent"
+        double clipped_grad = std::max(-1.0, std::min(1.0, gradient));
+
         for (auto &link : back_links)
         {
-            link.weight += lr * gradient * link.prev_node->get_output();
+            link.weight += lr * clipped_grad * link.prev_node->get_output();
+            // On baisse la limite max des poids de 20.0 à 8.0 pour garder de la sensibilité
+            link.weight = std::max(-8.0, std::min(8.0, link.weight));
         }
-        bias += lr * gradient;
+        bias += lr * clipped_grad * 0.5;
     }
 
     int prune(double threshold, std::default_random_engine &gen)
     {
-        if (age < 2000)
+        if (age < 5000)
             return 0;
         std::uniform_real_distribution<double> dist(0.0, 1.0);
         int removed_count = 0;
 
-        auto it = std::remove_if(back_links.begin(), back_links.end(), [&](const Link &link)
-                                 {
-            double abs_w = std::abs(link.weight);
-            if (abs_w < threshold) {
-                if (dist(gen) > (abs_w / threshold)) {
-                    link.prev_node->unregister_forward_link(const_cast<Link*>(&link));
-                    removed_count++;
-                    return true;
-                }
+        auto it = back_links.begin();
+        while (it != back_links.end())
+        {
+            double abs_w = std::abs(it->weight);
+            if (abs_w < threshold && dist(gen) > (abs_w / threshold))
+            {
+                it->prev_node->unregister_forward_link(&(*it));
+                it = back_links.erase(it);
+                removed_count++;
             }
-            return false; });
-        back_links.erase(it, back_links.end());
+            else
+            {
+                ++it;
+            }
+        }
         return removed_count;
     }
 
-    std::vector<Link> &get_back_links() { return back_links; }
+    std::list<Link> &get_back_links() { return back_links; }
     const std::vector<Link *> &get_forward_links() const { return forward_links; }
 };
